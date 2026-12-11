@@ -58,6 +58,7 @@
             border-radius: inherit;
             padding: 1px;
             background: linear-gradient(135deg, rgba(85, 231, 255, .7), transparent 30%, transparent 68%, rgba(157, 122, 255, .65));
+            mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
             -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
             -webkit-mask-composite: xor;
             mask-composite: exclude;
@@ -255,6 +256,7 @@
             font-size: .82rem;
         }
         .visitor-name-field input:focus { outline: 2px solid rgba(85, 231, 255, .55); outline-offset: 1px; }
+
         .sr-only {
             position: absolute;
             width: 1px;
@@ -296,7 +298,7 @@
         <aside class="consent-banner" id="consentBanner" hidden>
             <div class="consent-copy">
                 <strong>Welcome to AI King</strong>
-                What should we call you? Your name will personalize AI King and appear with your consented searches in the private admin dashboard.
+                What should we call you? Your name and searches will be stored in the private admin dashboard only if you choose Continue. AI King may also collect your approximate city, region and country for analytics. This location may be unavailable or inaccurate. Choose Skip to decline analytics.
             </div>
             <label class="visitor-name-field" for="visitorName">
                 <span class="sr-only">Your name</span>
@@ -313,8 +315,7 @@
             <button type="submit" id="sendButton">Send</button>
         </form>
     </main>
-
-    <script>
+        <script>
         const inputEl = document.getElementById("userInput");
         const chatBox = document.getElementById("chatBox");
         const sendButton = document.getElementById("sendButton");
@@ -327,6 +328,9 @@
 
         try { localStorage.removeItem("aiKingMessages"); } catch (_) {}
 
+        /**
+         * @param {string} value
+         */
         function setAnalyticsConsent(value) {
             consentBanner.hidden = true;
             consentBanner.setAttribute("aria-hidden", "true");
@@ -337,14 +341,24 @@
             }
         }
 
+        /**
+         * @param {string} value
+         * @returns {string}
+         */
         function cleanVisitorName(value) {
             return typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, 80) : "";
         }
 
+        /**
+         * @returns {string}
+         */
         function getVisitorName() {
             try { return cleanVisitorName(localStorage.getItem(VISITOR_NAME_KEY) || ""); } catch (_) { return ""; }
         }
 
+        /**
+         * @param {string} name
+         */
         function saveVisitorName(name) {
             try { localStorage.setItem(VISITOR_NAME_KEY, name); } catch (_) {}
         }
@@ -353,6 +367,9 @@
             try { localStorage.setItem(NAME_PROMPT_COMPLETED_KEY, "true"); } catch (_) {}
         }
 
+        /**
+         * @param {string} name
+         */
         function personalizeWelcome(name) {
             const welcome = chatBox.querySelector("[data-welcome-message='true']");
             if (welcome) welcome.textContent = name
@@ -360,11 +377,15 @@
                 : "Hello, I am AI King. How can I help you?";
         }
 
+        /**
+         * @param {string} query
+         */
         function recordSearch(query) {
             let consent = "";
             try { consent = localStorage.getItem(ANALYTICS_CONSENT_KEY) || ""; } catch (_) {}
             const name = getVisitorName();
             if (consent !== "granted" || !name) return;
+
             fetch("/api/analytics", {
                 method: "POST",
                 headers: { "Content-Type": "application/json", Accept: "application/json" },
@@ -377,6 +398,7 @@
             markNamePromptCompleted();
             setAnalyticsConsent("denied");
         });
+
         document.getElementById("allowAnalytics").addEventListener("click", () => {
             const name = cleanVisitorName(visitorNameInput.value);
             if (!name) {
@@ -385,26 +407,32 @@
                 visitorNameInput.reportValidity();
                 return;
             }
+
             visitorNameInput.setCustomValidity("");
             saveVisitorName(name);
             markNamePromptCompleted();
             setAnalyticsConsent("granted");
             personalizeWelcome(name);
         });
+
         visitorNameInput.addEventListener("input", () => visitorNameInput.setCustomValidity(""));
 
-        let savedConsent = "";
-        try { savedConsent = localStorage.getItem(ANALYTICS_CONSENT_KEY) || ""; } catch (_) {}
         const savedVisitorName = getVisitorName();
         let namePromptCompleted = false;
-        try { namePromptCompleted = localStorage.getItem(NAME_PROMPT_COMPLETED_KEY) === "true"; } catch (_) {}
+
+        try {
+            namePromptCompleted = localStorage.getItem(NAME_PROMPT_COMPLETED_KEY) === "true";
+        } catch (_) {}
+
         if (!namePromptCompleted) {
             consentBanner.hidden = false;
             consentBanner.removeAttribute("aria-hidden");
         }
+
         visitorNameInput.value = savedVisitorName;
 
         document.addEventListener("DOMContentLoaded", showWelcome);
+
         chatForm.addEventListener("submit", event => {
             event.preventDefault();
             sendMessage();
@@ -416,6 +444,7 @@
                 name ? `Hello ${name}, I am AI King. How can I help you?` : "Hello, I am AI King. How can I help you?",
                 "bot"
             );
+
             document.getElementById(welcomeId)?.querySelector(".message")?.setAttribute("data-welcome-message", "true");
         }
 
@@ -425,13 +454,16 @@
 
             recordSearch(userText);
             appendMessage(userText, "user");
+
             inputEl.value = "";
             inputEl.disabled = true;
             sendButton.disabled = true;
+
             const thinkingId = appendMessage("Thinking...", "bot", true);
 
             try {
                 const result = calculateExpression(userText);
+
                 if (result !== null) {
                     removeMessage(thinkingId);
                     appendMessage(`[AI King]: Result: ${result}`, "bot");
@@ -441,9 +473,11 @@
                 const reply = await searchWeb(userText);
                 removeMessage(thinkingId);
                 appendMessage(`[AI King]: ${reply}`, "bot");
+
             } catch (error) {
                 removeMessage(thinkingId);
                 appendMessage("[AI King]: Connection timeout. Live data could not be fetched. Please try again later.", "bot");
+
             } finally {
                 inputEl.disabled = false;
                 sendButton.disabled = false;
@@ -451,67 +485,147 @@
             }
         }
 
+        /**
+         * @param {string} query
+         * @returns {Promise<string>}
+         */
         async function searchWeb(query) {
             const wikiSearch = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&format=json&origin=*`;
-            const searchResponse = await fetch(wikiSearch, { signal: AbortSignal.timeout(10000) });
+
+            const searchResponse = await fetch(wikiSearch, {
+                signal: AbortSignal.timeout(10000)
+            });
+
             if (!searchResponse.ok) throw new Error("Wikipedia search failed");
+
             const searchData = await searchResponse.json();
             const firstResult = searchData.query?.search?.[0];
 
             if (firstResult) {
                 const summaryUrl = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(firstResult.title)}`;
-                const summaryResponse = await fetch(summaryUrl, { signal: AbortSignal.timeout(10000) });
+                const summaryResponse = await fetch(summaryUrl, {
+                    signal: AbortSignal.timeout(10000)
+                });
+
                 const summaryData = await summaryResponse.json();
+
                 if (summaryData.extract) return summaryData.extract;
             }
 
             const duckUrl = `https://api.duckduckgo.com/?q=${encodeURIComponent(query)}&format=json&no_html=1`;
             const proxyUrl = `https://api.allorigins.win/get?url=${encodeURIComponent(duckUrl)}`;
-            const proxyResponse = await fetch(proxyUrl, { signal: AbortSignal.timeout(10000) });
+
+            const proxyResponse = await fetch(proxyUrl, {
+                signal: AbortSignal.timeout(10000)
+            });
+
             if (!proxyResponse.ok) throw new Error("Search fallback failed");
+
             const proxyData = await proxyResponse.json();
             const data = JSON.parse(proxyData.contents || "{}");
-            return data.AbstractText || data.RelatedTopics?.[0]?.Text || "I could not find a useful answer. Please try a more specific question.";
+
+            return data.AbstractText ||
+                data.RelatedTopics?.[0]?.Text ||
+                "I could not find a useful answer. Please try a more specific question.";
         }
 
         // Safe basic calculator: avoids eval() and Function().
+        /**
+         * @param {string} expression
+         * @returns {number | null}
+         */
         function calculateExpression(expression) {
             if (!/^[0-9+\-*/().\s]+$/.test(expression)) return null;
+
             const tokens = expression.match(/\d*\.?\d+|[()+\-*/]/g);
+
             if (!tokens || tokens.join("") !== expression.replace(/\s/g, "")) return null;
-            const values = [], operators = [];
-            const precedence = { "+": 1, "-": 1, "*": 2, "/": 2 };
+
+            const values = [];
+            const operators = [];
+
+            const precedence = {
+                "+": 1,
+                "-": 1,
+                "*": 2,
+                "/": 2
+            };
+
             const apply = () => {
                 const operator = operators.pop();
                 const b = values.pop();
                 const a = values.pop();
-                if (a === undefined || b === undefined) throw new Error("Invalid expression");
-                if (operator === "/" && b === 0) throw new Error("Division by zero");
-                values.push(operator === "+" ? a + b : operator === "-" ? a - b : operator === "*" ? a * b : a / b);
+
+                if (a === undefined || b === undefined) {
+                    throw new Error("Invalid expression");
+                }
+
+                if (operator === "/" && b === 0) {
+                    throw new Error("Division by zero");
+                }
+
+                values.push(
+                    operator === "+" ? a + b :
+                    operator === "-" ? a - b :
+                    operator === "*" ? a * b :
+                    a / b
+                );
             };
+
             try {
                 tokens.forEach(token => {
-                    if (!isNaN(token)) values.push(Number(token));
-                    else if (token === "(") operators.push(token);
-                    else if (token === ")") {
+                    if (!isNaN(token)) {
+                        values.push(Number(token));
+
+                    } else if (token === "(") {
+                        operators.push(token);
+
+                    } else if (token === ")") {
                         while (operators.at(-1) !== "(") apply();
-                        if (operators.pop() !== "(") throw new Error("Invalid expression");
+
+                        if (operators.pop() !== "(") {
+                            throw new Error("Invalid expression");
+                        }
+
                     } else {
-                        while (operators.length && operators.at(-1) !== "(" && precedence[operators.at(-1)] >= precedence[token]) apply();
+                        while (
+                            operators.length &&
+                            operators.at(-1) !== "(" &&
+                            precedence[operators.at(-1)] >= precedence[token]
+                        ) {
+                            apply();
+                        }
+
                         operators.push(token);
                     }
                 });
+
                 while (operators.length) {
-                    if (operators.at(-1) === "(") throw new Error("Invalid expression");
+                    if (operators.at(-1) === "(") {
+                        throw new Error("Invalid expression");
+                    }
+
                     apply();
                 }
-                return values.length === 1 && Number.isFinite(values[0]) ? values[0] : null;
-            } catch (_) { return null; }
-        }
 
+                return values.length === 1 && Number.isFinite(values[0])
+                    ? values[0]
+                    : null;
+
+            } catch (_) {
+                return null;
+            }
+        }
+                  /**
+         * @param {string} text
+         * @param {string} sender
+         * @param {boolean} [isThinking]
+         * @returns {string}
+         */
         function appendMessage(text, sender, isThinking = false) {
             const wrapper = document.createElement("div");
             const id = `msg-wrap-${crypto.randomUUID()}`;
+
             wrapper.id = id;
             wrapper.className = `message-wrapper ${sender}-wrapper`;
 
@@ -526,12 +640,17 @@
             const message = document.createElement("div");
             message.className = `message ${sender}${isThinking ? " thinking-msg" : ""}`;
             message.textContent = text;
+
             wrapper.appendChild(message);
             chatBox.appendChild(wrapper);
             chatBox.scrollTop = chatBox.scrollHeight;
+
             return id;
         }
 
+        /**
+         * @param {string} id
+         */
         function removeMessage(id) {
             document.getElementById(id)?.remove();
         }

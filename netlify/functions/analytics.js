@@ -1,3 +1,4 @@
+
 const crypto = require("node:crypto");
 const { connectLambda, getStore } = require("@netlify/blobs");
 
@@ -17,40 +18,115 @@ function json(statusCode, payload, headers = {}) {
 }
 
 function visitorIdFromCookie(cookieHeader) {
-  const match = (cookieHeader || "").match(/(?:^|;\s*)ai_king_visitor=([^;]+)/);
+  const match = (cookieHeader || "").match(
+    /(?:^|;\s*)ai_king_visitor=([^;]+)/
+  );
+
   if (match && /^[A-Za-z0-9_-]{10,100}$/.test(match[1])) {
     return { value: match[1], isNew: false };
   }
-  return { value: crypto.randomBytes(18).toString("base64url"), isNew: true };
+
+  return {
+    value: crypto.randomBytes(18).toString("base64url"),
+    isNew: true,
+  };
 }
 
 function deviceFromUserAgent(userAgent = "") {
   const agent = userAgent.toLowerCase();
-  if (agent.includes("tablet") || agent.includes("ipad")) return "Tablet";
-  if (["mobile", "android", "iphone"].some((token) => agent.includes(token))) return "Mobile";
+
+  if (agent.includes("tablet") || agent.includes("ipad")) {
+    return "Tablet";
+  }
+
+  if (["mobile", "android", "iphone"].some(
+    (token) => agent.includes(token)
+  )) {
+    return "Mobile";
+  }
+
   return "Desktop";
 }
 
 function cleanQuery(value) {
   if (typeof value !== "string") return "";
-  return value.replace(/\s+/g, " ").trim().slice(0, MAX_QUERY_LENGTH);
+
+  return value
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, MAX_QUERY_LENGTH);
 }
 
 function cleanVisitorName(value) {
   if (typeof value !== "string") return "";
-  return value.replace(/\s+/g, " ").trim().slice(0, 80);
+
+  return value
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 80);
+}
+
+function getVisitorLocation(event) {
+  try {
+    const raw =
+      event.headers?.["x-ai-king-location"] ||
+      event.headers?.["X-Ai-King-Location"] ||
+      "{}";
+
+    const data = JSON.parse(raw);
+
+    function clean(value) {
+      if (typeof value !== "string") return "";
+
+      return value
+        .replace(/[<>]/g, "")
+        .trim()
+        .slice(0, 80);
+    }
+
+    const parts = [
+      clean(data.city),
+      clean(data.region),
+      clean(data.country),
+    ].filter(Boolean);
+
+    return parts.length
+      ? parts.join(", ")
+      : "Unavailable";
+  } catch {
+    return "Unavailable";
+  }
 }
 
 function adminIsAuthorized(event) {
   const password = process.env.ADMIN_PASSWORD || "";
-  const header = event.headers?.authorization || event.headers?.Authorization || "";
-  if (!password || !header.startsWith("Basic ")) return false;
+
+  const header =
+    event.headers?.authorization ||
+    event.headers?.Authorization ||
+    "";
+
+  if (!password || !header.startsWith("Basic ")) {
+    return false;
+  }
+
   try {
-    const decoded = Buffer.from(header.slice(6), "base64").toString("utf8");
+    const decoded = Buffer
+      .from(header.slice(6), "base64")
+      .toString("utf8");
+
     const separator = decoded.indexOf(":");
-    const supplied = separator >= 0 ? decoded.slice(separator + 1) : "";
+
+    const supplied =
+      separator >= 0
+        ? decoded.slice(separator + 1)
+        : "";
+
     return supplied.length === password.length &&
-      crypto.timingSafeEqual(Buffer.from(supplied), Buffer.from(password));
+      crypto.timingSafeEqual(
+        Buffer.from(supplied),
+        Buffer.from(password)
+      );
   } catch {
     return false;
   }
@@ -58,6 +134,7 @@ function adminIsAuthorized(event) {
 
 function requireAdmin(event) {
   if (adminIsAuthorized(event)) return null;
+
   return {
     statusCode: 401,
     headers: {
@@ -71,21 +148,35 @@ function requireAdmin(event) {
 
 async function listEvents(store) {
   const events = [];
-  for await (const page of store.list({ prefix: "event-", paginate: true })) {
+
+  for await (const page of store.list({
+    prefix: "event-",
+    paginate: true,
+  })) {
     for (const blob of page.blobs) {
-      const event = await store.get(blob.key, { type: "json" });
+      const event = await store.get(blob.key, {
+        type: "json",
+      });
+
       if (event) events.push(event);
     }
   }
-  return events.sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 500);
+
+  return events
+    .sort((a, b) =>
+      b.created_at.localeCompare(a.created_at)
+    )
+    .slice(0, 500);
 }
 
 exports.handler = async (event) => {
   const method = event.httpMethod || "GET";
+
   connectLambda(event);
 
   if (method === "POST") {
     let payload;
+
     try {
       payload = JSON.parse(event.body || "{}");
     } catch {
@@ -94,59 +185,108 @@ exports.handler = async (event) => {
 
     const query = cleanQuery(payload.query);
     const visitorName = cleanVisitorName(payload.name);
-    if (payload.consent !== true || !query || !visitorName) {
+
+    if (
+      payload.consent !== true ||
+      !query ||
+      !visitorName
+    ) {
       return json(200, { recorded: false });
     }
 
-    const visitor = visitorIdFromCookie(event.headers?.cookie || event.headers?.Cookie);
-    const userAgent = event.headers?.["user-agent"] || event.headers?.["User-Agent"] || "";
+    const visitor = visitorIdFromCookie(
+      event.headers?.cookie ||
+      event.headers?.Cookie
+    );
+
+    const userAgent =
+      event.headers?.["user-agent"] ||
+      event.headers?.["User-Agent"] ||
+      "";
+
     const createdAt = new Date().toISOString();
-    const key = `event-${Date.now()}-${crypto.randomBytes(8).toString("hex")}`;
+
+    const key =
+      `event-${Date.now()}-${crypto.randomBytes(8).toString("hex")}`;
 
     try {
       const store = getStore(STORE_NAME);
+
       await store.setJSON(key, {
         visitor_id: visitor.value,
         visitor_name: visitorName,
         query,
         created_at: createdAt,
         device: deviceFromUserAgent(userAgent),
+        location: getVisitorLocation(event),
         consent_version: "2026-09-26",
       });
     } catch (error) {
-      console.error("Analytics storage is unavailable", error);
-      return json(503, { recorded: false, error: "Analytics storage unavailable" });
+      console.error(
+        "Analytics storage is unavailable",
+        error
+      );
+
+      return json(503, {
+        recorded: false,
+        error: "Analytics storage unavailable",
+      });
     }
 
     const headers = {};
+
     if (visitor.isNew) {
-      headers["Set-Cookie"] = `ai_king_visitor=${visitor.value}; Path=/; Max-Age=31536000; SameSite=Lax`;
+      headers["Set-Cookie"] =
+        `ai_king_visitor=${visitor.value}; Path=/; Max-Age=31536000; SameSite=Lax`;
     }
+
     return json(200, { recorded: true }, headers);
   }
 
   if (method === "GET") {
     const unauthorized = requireAdmin(event);
+
     if (unauthorized) return unauthorized;
 
     let events;
+
     try {
       const store = getStore(STORE_NAME);
       events = await listEvents(store);
     } catch (error) {
-      console.error("Analytics storage is unavailable", error);
-      return json(503, { error: "Analytics storage unavailable" });
+      console.error(
+        "Analytics storage is unavailable",
+        error
+      );
+
+      return json(503, {
+        error: "Analytics storage unavailable",
+      });
     }
+
     const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+
     return json(200, {
       summary: {
         total: events.length,
-        unique_visitors: new Set(events.map((item) => item.visitor_id)).size,
-        last_24_hours: events.filter((item) => Date.parse(item.created_at) >= cutoff).length,
+
+        unique_visitors: new Set(
+          events.map((item) => item.visitor_id)
+        ).size,
+
+        last_24_hours: events.filter(
+          (item) =>
+            Date.parse(item.created_at) >= cutoff
+        ).length,
       },
+
       events,
     });
   }
 
-  return json(405, { error: "Method not allowed" }, { Allow: "GET, POST" });
+  return json(
+    405,
+    { error: "Method not allowed" },
+    { Allow: "GET, POST" }
+  );
 };

@@ -72,7 +72,9 @@ function getVisitorIp(event) {
     event.headers?.["X-Nf-Client-Connection-Ip"] ||
     "";
 
-  if (typeof ip !== "string") return "Unavailable";
+  if (typeof ip !== "string") {
+    return "Unavailable";
+  }
 
   const cleaned = ip.trim();
 

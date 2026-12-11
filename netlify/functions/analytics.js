@@ -66,6 +66,26 @@ function cleanVisitorName(value) {
     .slice(0, 80);
 }
 
+function getVisitorIp(event) {
+  const ip =
+    event.headers?.["x-nf-client-connection-ip"] ||
+    event.headers?.["X-Nf-Client-Connection-Ip"] ||
+    "";
+
+  if (typeof ip !== "string") return "Unavailable";
+
+  const cleaned = ip.trim();
+
+  if (
+    cleaned.length > 45 ||
+    !/^[0-9a-fA-F:.]+$/.test(cleaned)
+  ) {
+    return "Unavailable";
+  }
+
+  return cleaned || "Unavailable";
+}
+
 function getVisitorLocation(event) {
   try {
     const raw =
@@ -169,6 +189,22 @@ async function listEvents(store) {
     .slice(0, 500);
 }
 
+async function clearAllEvents(store) {
+  let deleted = 0;
+
+  for await (const page of store.list({
+    prefix: "event-",
+    paginate: true,
+  })) {
+    for (const blob of page.blobs) {
+      await store.delete(blob.key);
+      deleted++;
+    }
+  }
+
+  return deleted;
+}
+
 exports.handler = async (event) => {
   const method = event.httpMethod || "GET";
 
@@ -219,7 +255,8 @@ exports.handler = async (event) => {
         created_at: createdAt,
         device: deviceFromUserAgent(userAgent),
         location: getVisitorLocation(event),
-        consent_version: "2026-09-26",
+        ip_address: getVisitorIp(event),
+        consent_version: "2026-12-11",
       });
     } catch (error) {
       console.error(
@@ -284,9 +321,35 @@ exports.handler = async (event) => {
     });
   }
 
+  if (method === "DELETE") {
+    const unauthorized = requireAdmin(event);
+
+    if (unauthorized) return unauthorized;
+
+    try {
+      const store = getStore(STORE_NAME);
+      const deleted = await clearAllEvents(store);
+
+      return json(200, {
+        success: true,
+        deleted,
+        message: "All search records cleared.",
+      });
+    } catch (error) {
+      console.error(
+        "Unable to clear analytics",
+        error
+      );
+
+      return json(503, {
+        error: "Unable to clear analytics storage.",
+      });
+    }
+  }
+
   return json(
     405,
     { error: "Method not allowed" },
-    { Allow: "GET, POST" }
+    { Allow: "GET, POST, DELETE" }
   );
 };

@@ -24,6 +24,11 @@ export default async function (request, context) {
     JSON.stringify(location)
   );
 
+  headers.set(
+    "x-ai-king-ip",
+    context.ip || ""
+  );
+
   const updatedRequest = new Request(request, {
     headers: headers
   });

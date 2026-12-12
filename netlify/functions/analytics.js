@@ -68,8 +68,8 @@ function cleanVisitorName(value) {
 
 function getVisitorIp(event) {
   const ip =
-    event.headers?.["x-nf-client-connection-ip"] ||
-    event.headers?.["X-Nf-Client-Connection-Ip"] ||
+    event.headers?.["x-ai-king-ip"] ||
+    event.headers?.["X-Ai-King-Ip"] ||
     "";
 
   if (typeof ip !== "string") {
